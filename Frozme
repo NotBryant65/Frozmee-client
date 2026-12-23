@@ -1,0 +1,80 @@
+.github/workflows/frozmee-windows.yml
+
+name: Frozmee Client Windows Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Frozmee Client
+    runs-on: windows-latest
+
+    steps:
+      - name: Download source
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          save-cache: true
+          restore-cache: true
+
+      - name: Apply Frozmee branding
+        shell: pwsh
+        run: |
+          $cargo = "packages/oneclient_app/Cargo.toml"
+          $constants = "packages/oneclient_app/src/constants.rs"
+          $theme = "packages/oneclient_app/assets/themes/dark.json"
+
+          (Get-Content $cargo -Raw).
+            Replace('product-name = "OneClient"', 'product-name = "Frozmee Client"').
+            Replace('identifier = "org.polyfrost.OneClient"', 'identifier = "com.frozmee.client"').
+            Replace('publisher = "Polyfrost Inc."', 'publisher = "Frozmee Client"') |
+            Set-Content $cargo
+
+          (Get-Content $constants -Raw).
+            Replace('pub const WINDOW_TITLE: &str = "OneClient";',
+                    'pub const WINDOW_TITLE: &str = "Frozmee Client";') |
+            Set-Content $constants
+
+          $t = Get-Content $theme -Raw | ConvertFrom-Json
+          $t.name = "Frozmee Ice Dark"
+          $t.colors.page = "#07111F"
+          $t.colors.page_elevated = "#0D1C2E"
+          $t.colors.card = "#10243A"
+          $t.colors.component = "#153550"
+          $t.colors.border = "#294762"
+          $t.colors.text = "#DDF5FF"
+          $t.colors.text_secondary = "#8298AE"
+          $t.colors.accent = "#65CFFF"
+
+          $t | ConvertTo-Json -Depth 10 |
+            Set-Content $theme -Encoding utf8
+
+      - name: Stage Windows runtime
+        shell: bash
+        run: python distribution/windows/bundle-crt.py --arch x64
+
+      - name: Install packager
+        uses: ./.github/actions/install-cargo-tool
+        with:
+          tool: cargo-packager
+          version: 0.11.8
+
+      - name: Build launcher
+        run: cargo build --release --bin oneclient_app
+
+      - name: Create Windows installer
+        run: cargo packager --release --formats nsis --verbose
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Frozmee-Client-Windows
+          path: target/release/*.exe
+          if-no-files-found: error
+
